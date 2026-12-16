@@ -1,0 +1,24 @@
+# Local build outputs. The generated code and executable are derived from the
+# user's copy of the game and must not be committed.
+/build/
+/saida/
+/out/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# Game files and disc images
+*.iso
+*.bin
+*.cue
+*.mdf
+*.mds
+*.z
+*.avi
+*.spr
