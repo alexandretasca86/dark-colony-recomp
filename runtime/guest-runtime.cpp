@@ -542,7 +542,18 @@ bool LoadImage(const std::vector<uint8_t>& file)
 
 int wmain(int argc, wchar_t** argv)
 {
-    std::wstring exe = argc > 1 ? argv[1] : L"dc.exe";
+    // Without an argument: the game prepared by dc-prepare in "game" next to this executable, or dc.exe
+    // in the current folder.
+    std::wstring exe = L"dc.exe";
+    if (argc > 1) {
+        exe = argv[1];
+    } else {
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const auto prepared = std::filesystem::path(self).parent_path() / L"game" / L"dc.exe";
+        std::error_code ec;
+        if (std::filesystem::exists(prepared, ec)) exe = prepared.wstring();
+    }
     wchar_t full[MAX_PATH];
     GetFullPathNameW(exe.c_str(), MAX_PATH, full, nullptr);
     g_executablePath = full;
@@ -566,8 +577,9 @@ int wmain(int argc, wchar_t** argv)
     if (file.empty()) {
         Log("Could not read %ls\n", g_executablePath.c_str());
         const std::wstring text = L"The game's dc.exe was not found at:\n" + g_executablePath +
-            L"\n\nStart the game through its launcher shortcut, or pass the path of the installed "
-            L"dc.exe as an argument:\n\ndc-native.exe \"C:\\Games\\Dark Colony\\dc.exe\"";
+            L"\n\nPrepare the game from the CD image with build-from-cd.cmd, which puts it in the \"game\" "
+            L"folder next to dc-native.exe, or pass the path of an installed dc.exe as an argument:\n\n"
+            L"dc-native.exe \"C:\\Games\\Dark Colony\\dc.exe\"";
         MessageBoxW(nullptr, text.c_str(), L"Dark Colony (translated)", MB_ICONWARNING);
         return 2;
     }

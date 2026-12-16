@@ -56,6 +56,9 @@ extern bool g_traceImports;
 
 // Environment.
 const std::wstring& GameDirectory();
+// Host path for a path the game passes to a file function: paths on the game CD lead into the
+// virtual CD folder ([Media] CdFolder). onCd tells whether the path is on the (read-only) CD.
+std::string HostFilePath(const std::string& path, bool* onCd = nullptr);
 const std::wstring& ExecutablePath();
 
 } // namespace guest

@@ -104,7 +104,7 @@ HOST_IMPORT("AVIFIL32.dll", AVIStreamOpenFromFileA)
     const uint32_t type = Arg(c, 2), which = Arg(c, 3);
     auto file = std::make_shared<AviFile>();
     {
-        std::ifstream in(name, std::ios::binary);
+        std::ifstream in(HostFilePath(name), std::ios::binary);
         if (in) file->data.assign(std::istreambuf_iterator<char>(in), {});
     }
     if (file->data.size() < 12 || U32(file->data, 0) != FourCC("RIFF") || U32(file->data, 8) != FourCC("AVI ")) {

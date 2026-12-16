@@ -1,9 +1,11 @@
 // Reading and writing of dc-native.ini, next to the generated executable.
 #include "host-settings.h"
 #include "guest-runtime.h"
+#include "settings-file.h"
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -66,43 +68,7 @@ void ResetMap()
     for (int i = 0; i < 256; ++i) g_settings.map[i] = static_cast<uint8_t>(i);
 }
 
-const char* kDefaultFile =
-    "; Settings for the recompiled Dark Colony.\n"
-    "; This file is read when the game starts. Video options can also be changed from the window\n"
-    "; menu (right-click the title bar) and with Alt+Enter (fullscreen).\n"
-    "\n"
-    "[Video]\n"
-    "; Size of the game area inside the window, in pixels (the game renders at 640x480).\n"
-    "Width=1280\n"
-    "Height=960\n"
-    "; Window or Fullscreen (borderless fullscreen).\n"
-    "Mode=Window\n"
-    "; Fit keeps the 4:3 aspect ratio, Stretch fills the whole area, Integer uses integer multiples only.\n"
-    "Scale=Fit\n"
-    "; Sharp (crisp pixels) or Smooth (smoothed image).\n"
-    "Filter=Sharp\n"
-    "\n"
-    "[Media]\n"
-    "; Music: CD image with the audio tracks (the .cue file of a BIN/CUE image).\n"
-    "; Example: CdAudio=C:\\Games\\Dark Colony\\Dark Colony.cue\n"
-    "; Without this line, the game looks for numbered WAVs in the \"music\" folder next to the data.\n"
-    "\n"
-    "[Interface]\n"
-    "; Key that opens the settings window (video and controls) during the game.\n"
-    "SettingsKey=F10\n"
-    "\n"
-    "[Controls]\n"
-    "; Each line replaces a physical key or button with what the game receives:  Physical=Original\n"
-    "; Names: letters and digits, F1-F12, Up, Down, Left, Right, Space, Enter, Escape, Tab, Shift, Ctrl,\n"
-    "; Alt, Home, End, PageUp, PageDown, Insert, Delete, Backspace, Num0-Num9, Mouse1, Mouse2, Mouse3.\n"
-    "; Typed text (for example, a save name) still comes from the physical keys.\n"
-    "; The settings window (F10) edits this section.\n"
-    "; Examples (remove the ';' to enable):\n"
-    "; W=Up\n"
-    "; S=Down\n"
-    "; A=Left\n"
-    "; D=Right\n"
-    "; Mouse3=Escape\n";
+const char* const kDefaultFile = settings_file::kDefaultText;
 
 } // namespace
 
@@ -166,6 +132,14 @@ void LoadSettings()
                 std::wstring w(static_cast<size_t>(n > 0 ? n - 1 : 0), L'\0');
                 if (n > 1) MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, w.data(), n);
                 g_settings.cdAudio = w;
+            } else if (key == "cdfolder" && !value.empty()) {
+                const int n = MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, nullptr, 0);
+                std::wstring w(static_cast<size_t>(n > 0 ? n - 1 : 0), L'\0');
+                if (n > 1) MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, w.data(), n);
+                // Relative to the folder of dc-native.ini.
+                std::filesystem::path folder(w);
+                if (folder.is_relative()) folder = std::filesystem::path(SettingsPath()).parent_path() / folder;
+                g_settings.cdFolder = folder.lexically_normal().wstring();
             }
         } else if (section == "interface") {
             if (key == "settingskey") {

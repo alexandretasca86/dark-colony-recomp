@@ -21,5 +21,5 @@ del /q "%out%\gen\lifted-*.cpp" 2>nul
 cl.exe %flags% /c "%out%\gen\*.cpp" /Fo"%out%\obj\\" || exit /b 1
 :runtime
 cl.exe %flags% /c "%here%runtime\*.cpp" /Fo"%out%\obj\\" || exit /b 1
-link.exe /nologo /OUT:"%out%\dc-native.exe" /SUBSYSTEM:CONSOLE "%out%\obj\*.obj" user32.lib gdi32.lib winmm.lib bcrypt.lib ole32.lib shell32.lib comctl32.lib || exit /b 1
+link.exe /nologo /OUT:"%out%\dc-native.exe" /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup "%out%\obj\*.obj" user32.lib gdi32.lib winmm.lib bcrypt.lib ole32.lib shell32.lib comctl32.lib || exit /b 1
 echo Built: %out%\dc-native.exe

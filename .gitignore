@@ -3,6 +3,11 @@
 /build/
 /saida/
 /out/
+/output/
+
+# The user's CD images
+/cd_image_goes_here/*
+!/cd_image_goes_here/README.txt
 *.obj
 *.exe
 *.pdb

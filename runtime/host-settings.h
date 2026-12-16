@@ -23,6 +23,7 @@ struct Settings {
     std::array<uint8_t, 256> map{};
     uint8_t settingsKey = VK_F10; // opens the settings window (never reaches the game)
     std::wstring cdAudio;         // BIN/CUE image with the CD music tracks
+    std::wstring cdFolder;        // folder that stands in for the game CD (read-only); empty: the real drive
 };
 
 Settings& CurrentSettings();

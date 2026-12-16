@@ -130,7 +130,15 @@ A and M toggle the same pair of buttons (`0x21`/`0x23`) and a flag at `+0x46A7`:
 
 ## Game data notes
 
-- **Where `dc.exe` comes from.** The CD holds three InstallShield 3 archives: `first.z` (183 entries), `second.z` (650) and `third.z` (1,767). Each contains `dc.exe` (566,272 bytes, PKWARE DCL "implode") and `dc16.exe`. The `dc.exe` extracted from any of them has the supported hash. `tools/is3-extract.py` lists and extracts them.
+- **Where `dc.exe` comes from.** The CD holds three InstallShield 3 archives, one per install size: `first.z` (215 files, the small install), `second.z` (682, medium) and `third.z` (1,800, large). The lists `SMALL.LST`, `MEDIUM.LST` and `LARGE.LST` in the CD's `Dc` folder match them. Each contains `dc.exe` (566,272 bytes, PKWARE DCL "implode") and `dc16.exe`, and the `dc.exe` extracted from any of them has the supported hash. An installation made by the original installer is identical to the contents of `third.z`, except for `hbnfufl.a01`.
+- **Archive format.** The header holds the offset of the table of contents at `0x29` and the directory count at `0x31`. The table lists the directories (file count, record size, name), then the files of each directory in order (sizes and data offset at `+3`, record size at `+0x17`, name at `+0x1D`). The same file name appears in several directories (`acar.spr` in `animate` and `sprites`), so the directory table matters.
+- **How the game finds its CD.** The installer writes the CD drive letter to `hbnfufl.a01`. At start, `0x00405AA4` reads it and builds the prefix `"%c:\dc\"` (stored at `0x48F880`); the presence of the file `full` marks a full install. The media check `0x004059C0` then:
+  1. opens `<CD>\dc\anim.dat` for reading: if that fails, there is no CD;
+  2. opens the same file for writing, which must fail on a CD. On a writable folder this open empties `anim.dat`;
+  3. creates `<CD>\dc\a<random number>`, which must also fail. On a writable folder the file is left behind, which explains the `Annnnn` files found on one copy of the CD.
+- **Files read from the CD** in a full install: videos (`avi`), encyclopedia (`encyclo`, looked up in the installation folder first) and briefing voices (`mission\*.wav`). The rest of the CD's `Dc` folder repeats the installation, plus development leftovers (CVS folders, test scenarios).
+- **Virtual CD.** With `[Media] CdFolder`, the runtime maps every path that starts with the drive letter from `hbnfufl.a01` followed by `\dc\` into that folder. Any open for writing, deletion or rename there fails with `ERROR_WRITE_PROTECT`, as on a CD-ROM, so the media check passes and nothing on the disc is changed.
+- **Reading the images.** `prepare/disc-image.h` finds the sector layout from where the ISO 9660 volume descriptor lies: 2,048-byte sectors (ISO), 2,352 with data at 16 (Mode 1 raw) or 24 (Mode 2 Form 1, as in the MDF examined), or 2,336 with data at 8.
 - **The loose `Dc\dc.exe` on the CD** has the same size and build date as the installed one, but differs by random bit errors concentrated in 31 of its 277 sectors. It is a damaged copy, not another revision.
 - **Damaged files on CD copies.** Read errors in old disc images damaged some files:
   - encyclopedia sprites fail the game's own size check in `0x0044B048` ("Bad juice file") and stop the game, which is the original behaviour;

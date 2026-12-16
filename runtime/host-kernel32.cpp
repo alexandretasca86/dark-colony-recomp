@@ -4,7 +4,10 @@
 #include <windows.h>
 
 #include "guest-runtime.h"
+#include "host-settings.h"
 
+#include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -284,11 +287,75 @@ HOST_IMPORT("KERNEL32.dll", ReadConsoleInputA)
     Return(c, ReadConsoleInputA(H(Arg(c, 0)), P<INPUT_RECORD>(Arg(c, 1)), Arg(c, 2), P<DWORD>(Arg(c, 3))), 4);
 }
 
+namespace {
+
+// Virtual CD. The game finds its CD from the drive letter that the installer wrote to hbnfufl.a01
+// and reads "<letter>:\dc\..." (videos, encyclopedia, briefing voices). With [Media] CdFolder set,
+// those paths lead into that folder instead, which behaves as read-only media. The game's media
+// check (0x4059C0) opens <CD>\dc\anim.dat for writing and creates <CD>\dc\a<number>, and only
+// accepts the CD when both fail; on a writable folder the first open would empty anim.dat.
+char CdLetter()
+{
+    static const char letter = [] {
+        char ch = 0;
+        if (FILE* f = std::fopen("hbnfufl.a01", "rb")) {
+            const int v = std::fgetc(f);
+            std::fclose(f);
+            if (std::isalpha(v)) ch = static_cast<char>(std::tolower(v));
+        }
+        return ch;
+    }();
+    return letter;
+}
+
+bool IsSeparator(char ch) { return ch == '\\' || ch == '/'; }
+
+} // namespace
+
+namespace guest {
+
+std::string HostFilePath(const std::string& path, bool* onCd)
+{
+    if (onCd) *onCd = false;
+    const std::wstring& folder = CurrentSettings().cdFolder;
+    if (folder.empty() || path.size() < 5 || path[1] != ':' || !IsSeparator(path[2])) return path;
+    if (std::tolower(static_cast<unsigned char>(path[0])) != CdLetter() || CdLetter() == 0) return path;
+    if (std::tolower(static_cast<unsigned char>(path[3])) != 'd' || std::tolower(static_cast<unsigned char>(path[4])) != 'c') return path;
+    if (path.size() > 5 && !IsSeparator(path[5])) return path;
+    const int n = WideCharToMultiByte(CP_ACP, 0, folder.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string mapped(static_cast<size_t>(n > 0 ? n - 1 : 0), '\0');
+    if (n > 1) WideCharToMultiByte(CP_ACP, 0, folder.c_str(), -1, mapped.data(), n, nullptr, nullptr);
+    mapped += path.size() > 5 ? path.substr(5) : "\\";
+    if (onCd) *onCd = true;
+    return mapped;
+}
+
+} // namespace guest
+
+namespace {
+
+// Opening for writing on the virtual CD fails as on a CD-ROM.
+bool WriteOnCd(bool onCd, bool writes)
+{
+    if (!onCd || !writes) return false;
+    SetLastError(ERROR_WRITE_PROTECT);
+    return true;
+}
+
+} // namespace
+
 HOST_IMPORT("KERNEL32.dll", CreateFileA)
 {
     const std::string name = ReadString(Arg(c, 0));
-    HANDLE h = CreateFileA(name.c_str(), Arg(c, 1), Arg(c, 2), nullptr, Arg(c, 4), Arg(c, 5), nullptr);
-    if (g_traceImports) Log("  CreateFileA(%08X \"%s\", access %08X, disposition %u) -> %p\n", Arg(c, 0), name.c_str(), Arg(c, 1), Arg(c, 4), h);
+    bool onCd = false;
+    const std::string path = HostFilePath(name, &onCd);
+    const DWORD access = Arg(c, 1), disposition = Arg(c, 4);
+    const bool writes = (access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA)) || disposition == CREATE_NEW ||
+        disposition == CREATE_ALWAYS || disposition == TRUNCATE_EXISTING;
+    HANDLE h = WriteOnCd(onCd, writes) ? INVALID_HANDLE_VALUE
+                                       : CreateFileA(path.c_str(), access, Arg(c, 2), nullptr, disposition, Arg(c, 5), nullptr);
+    if (g_traceImports) Log("  CreateFileA(%08X \"%s\"%s, access %08X, disposition %u) -> %p\n", Arg(c, 0), name.c_str(),
+        onCd ? " on the virtual CD" : "", access, disposition, h);
     Return(c, G(h), 7);
 }
 
@@ -309,9 +376,26 @@ HOST_IMPORT("KERNEL32.dll", SetFilePointer)
 
 HOST_IMPORT("KERNEL32.dll", FlushFileBuffers) { Return(c, FlushFileBuffers(H(Arg(c, 0))), 1); }
 HOST_IMPORT("KERNEL32.dll", CloseHandle) { Return(c, CloseHandle(H(Arg(c, 0))), 1); }
-HOST_IMPORT("KERNEL32.dll", DeleteFileA) { Return(c, DeleteFileA(S(Arg(c, 0))), 1); }
-HOST_IMPORT("KERNEL32.dll", MoveFileA) { Return(c, MoveFileA(S(Arg(c, 0)), S(Arg(c, 1))), 2); }
-HOST_IMPORT("KERNEL32.dll", GetFileAttributesA) { Return(c, GetFileAttributesA(S(Arg(c, 0))), 1); }
+HOST_IMPORT("KERNEL32.dll", DeleteFileA)
+{
+    bool onCd = false;
+    const std::string path = HostFilePath(ReadString(Arg(c, 0)), &onCd);
+    Return(c, WriteOnCd(onCd, true) ? FALSE : DeleteFileA(path.c_str()), 1);
+}
+HOST_IMPORT("KERNEL32.dll", MoveFileA)
+{
+    bool fromCd = false, toCd = false;
+    const std::string from = HostFilePath(ReadString(Arg(c, 0)), &fromCd), to = HostFilePath(ReadString(Arg(c, 1)), &toCd);
+    Return(c, WriteOnCd(fromCd || toCd, true) ? FALSE : MoveFileA(from.c_str(), to.c_str()), 2);
+}
+HOST_IMPORT("KERNEL32.dll", GetFileAttributesA)
+{
+    bool onCd = false;
+    const std::string path = HostFilePath(ReadString(Arg(c, 0)), &onCd);
+    DWORD attributes = GetFileAttributesA(path.c_str());
+    if (onCd && attributes != INVALID_FILE_ATTRIBUTES) attributes |= FILE_ATTRIBUTE_READONLY;
+    Return(c, attributes, 1);
+}
 
 // Find handles are 64-bit pointers on Windows x64: the guest receives an id instead.
 namespace {
@@ -328,7 +412,7 @@ HANDLE FindHandle(uint32_t id)
 
 HOST_IMPORT("KERNEL32.dll", FindFirstFileA)
 {
-    HANDLE h = FindFirstFileA(S(Arg(c, 0)), P<WIN32_FIND_DATAA>(Arg(c, 1)));
+    HANDLE h = FindFirstFileA(HostFilePath(ReadString(Arg(c, 0))).c_str(), P<WIN32_FIND_DATAA>(Arg(c, 1)));
     uint32_t id = 0xFFFFFFFFu;
     if (h != INVALID_HANDLE_VALUE) {
         std::lock_guard lock(g_findLock);
@@ -374,9 +458,21 @@ HOST_IMPORT("KERNEL32.dll", GetFullPathNameA)
 
 HOST_IMPORT("KERNEL32.dll", OpenFile)
 {
-    Return(c, static_cast<uint32_t>(OpenFile(S(Arg(c, 0)), P<OFSTRUCT>(Arg(c, 1)), Arg(c, 2))), 3);
+    bool onCd = false;
+    const std::string path = HostFilePath(ReadString(Arg(c, 0)), &onCd);
+    const UINT style = Arg(c, 2);
+    const bool writes = (style & (OF_WRITE | OF_READWRITE | OF_CREATE | OF_DELETE)) != 0;
+    Return(c, WriteOnCd(onCd, writes) ? static_cast<uint32_t>(HFILE_ERROR)
+                                      : static_cast<uint32_t>(OpenFile(path.c_str(), P<OFSTRUCT>(Arg(c, 1)), style)), 3);
 }
-HOST_IMPORT("KERNEL32.dll", _lopen) { Return(c, static_cast<uint32_t>(_lopen(S(Arg(c, 0)), static_cast<int>(Arg(c, 1)))), 2); }
+HOST_IMPORT("KERNEL32.dll", _lopen)
+{
+    bool onCd = false;
+    const std::string path = HostFilePath(ReadString(Arg(c, 0)), &onCd);
+    const int mode = static_cast<int>(Arg(c, 1));
+    Return(c, WriteOnCd(onCd, (mode & (OF_WRITE | OF_READWRITE)) != 0) ? static_cast<uint32_t>(HFILE_ERROR)
+                                                                     : static_cast<uint32_t>(_lopen(path.c_str(), mode)), 2);
+}
 HOST_IMPORT("KERNEL32.dll", _lread) { Return(c, _lread(static_cast<HFILE>(Arg(c, 0)), P<void>(Arg(c, 1)), Arg(c, 2)), 3); }
 HOST_IMPORT("KERNEL32.dll", _llseek) { Return(c, static_cast<uint32_t>(_llseek(static_cast<HFILE>(Arg(c, 0)), static_cast<LONG>(Arg(c, 1)), static_cast<int>(Arg(c, 2)))), 3); }
 HOST_IMPORT("KERNEL32.dll", _lclose) { Return(c, static_cast<uint32_t>(_lclose(static_cast<HFILE>(Arg(c, 0)))), 1); }
